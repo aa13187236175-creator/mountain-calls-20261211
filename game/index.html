@@ -12,20 +12,20 @@
   header .sub { color:#9fb3c8; font-size:14px; }
   main { display:flex; gap:14px; padding:8px 18px; align-items:flex-start; }
   #mapwrap { position:relative; background:#11161f; border:2px solid #3a4658; border-radius:8px; padding:10px 12px; }
-  #map { font-size:19px; line-height:1.08; letter-spacing:1px; white-space:pre; margin:0; }
+  #map { font-size:18px; line-height:1.05; letter-spacing:1px; white-space:pre; margin:0; }
   .rock{color:#5b6b80}.peak{color:#c9d6e3}.pine{color:#3fae6a}.trail{color:#8a7a5c}.meadow{color:#4c7a52}
-  .stream{color:#4db8e8}.dark{color:#6a5acd}.chasm{color:#e86a5e}.snow{color:#ffffff}.rubble{color:#d8a04a}
+  .stream{color:#4db8e8}.dark{color:#6a5acd}.chasm{color:#ff7a6e;background:#4a1712;font-weight:bold}.alt{background:rgba(140,170,220,.07)}.snow{color:#ffffff}.rubble{color:#d8a04a}
   .goal{color:#ffd94d;font-weight:bold}.gear{color:#ff9de2;font-weight:bold}.enemy{color:#ff5e5e;font-weight:bold}
   .beast{color:#ff2e88;font-weight:bold}.player{color:#ffe600;font-weight:bold;background:#4a3f00;border-radius:3px}
   .exit{color:#7dff9a;font-weight:bold}
-  aside { width:372px; background:#141b26; border:2px solid #3a4658; border-radius:8px; padding:12px 16px; font-size:16px; line-height:1.45; }
-  aside h2 { font-size:15px; margin:10px 0 3px; color:#f0c674; text-transform:uppercase; letter-spacing:2px; }
+  aside { width:372px; font-size:15px; background:#141b26; border:2px solid #3a4658; border-radius:8px; padding:10px 16px; line-height:1.38; }
+  aside h2 { font-size:14px; margin:8px 0 2px; color:#f0c674; text-transform:uppercase; letter-spacing:2px; }
   aside h2:first-child{margin-top:0}
   .big { font-size:19px; font-weight:bold; }
   .hpbar { background:#2a1215; border:1px solid #7a2e35; height:16px; border-radius:4px; overflow:hidden; }
   #hpfill { background:linear-gradient(90deg,#e84a5e,#f0c674); height:100%; }
   .have{color:#7dff9a}.lack{color:#71808f}
-  #log { color:#b8c7d9; font-size:14px; min-height:84px; }
+  #log { color:#b8c7d9; font-size:13px; min-height:66px; }
   #log div:first-child{color:#fff}
   .keys{color:#9fb3c8;font-size:13px}
   footer{padding:2px 18px 10px;color:#71808f;font-size:13px;display:flex;justify-content:space-between}
@@ -89,7 +89,7 @@ function buildPass(){
   grid=Array.from({length:H},()=>Array(W).fill(','));
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
     const r=rng();
-    grid[y][x]= r<.10?'T': r<.15?'^': r<.20?'#': r<.55?',':'.';
+    grid[y][x]= r<.09?'T': r<.13?'^': r<.17?'#': r<.30?',':' ';
     if(x===0||y===0||x===W-1||y===H-1)grid[y][x]='#';
   }
   // Region character: stream band (3), chasm band (5), dark cave (7), snowfield (8)
@@ -145,7 +145,7 @@ spawnEnemies();
 
 /* ===== Run state ===== */
 const S={x:3,y:5,hp:20,maxhp:20,turn:0,gear:new Set(),done:false,changed:false,over:null,enc:null,log:[]};
-function log(m){S.log.unshift(m);S.log=S.log.slice(0,4)}
+function log(m){S.log.unshift(m);S.log=S.log.slice(0,3)}
 log('The mountain calls. Cross nine regions, finish the quest, come home alive.');
 const enemyAt=(x,y)=>enemies.find(e=>e.x===x&&e.y===y);
 const BLOCKED=new Set(['#','^','T']);
@@ -287,7 +287,7 @@ function render(){
     if(x===S.x&&y===S.y){out+='<span class="player">@</span>';continue}
     const e=enemyAt(x,y);
     if(e){out+='<span class="'+(e.k==='B'?'beast':'enemy')+'">'+e.k+'</span>';continue}
-    const c=grid[y][x];out+='<span class="'+(CLS[c]||'trail')+'">'+esc(c)+'</span>';
+    const c=grid[y][x];const alt=((Math.floor(x/RW)+Math.floor(y/RH))%2)?' alt':'';out+='<span class="'+(CLS[c]||'meadow')+alt+'">'+esc(c)+'</span>';
   }out+='\n'}
   document.getElementById('map').innerHTML=out;
   document.getElementById('hptext').textContent='HP '+S.hp+'/'+S.maxhp;
