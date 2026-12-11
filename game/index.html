@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When the Mountain Calls — an ASCII roguelike</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0d1117; color:#e6edf3; font-family:ui-monospace,Menlo,Consolas,monospace; }
+  header { display:flex; justify-content:space-between; align-items:baseline; padding:10px 18px 4px; }
+  h1 { font-size:26px; margin:0; letter-spacing:1px; color:#f0c674; }
+  header .sub { color:#9fb3c8; font-size:14px; }
+  main { display:flex; gap:14px; padding:8px 18px; align-items:flex-start; }
+  #mapwrap { position:relative; background:#11161f; border:2px solid #3a4658; border-radius:8px; padding:10px 12px; }
+  #map { font-size:19px; line-height:1.08; letter-spacing:1px; white-space:pre; margin:0; }
+  .rock{color:#5b6b80}.peak{color:#c9d6e3}.pine{color:#3fae6a}.trail{color:#8a7a5c}.meadow{color:#4c7a52}
+  .stream{color:#4db8e8}.dark{color:#6a5acd}.chasm{color:#e86a5e}.snow{color:#ffffff}.rubble{color:#d8a04a}
+  .goal{color:#ffd94d;font-weight:bold}.gear{color:#ff9de2;font-weight:bold}.enemy{color:#ff5e5e;font-weight:bold}
+  .beast{color:#ff2e88;font-weight:bold}.player{color:#ffe600;font-weight:bold;background:#4a3f00;border-radius:3px}
+  .exit{color:#7dff9a;font-weight:bold}
+  aside { width:372px; background:#141b26; border:2px solid #3a4658; border-radius:8px; padding:12px 16px; font-size:16px; line-height:1.45; }
+  aside h2 { font-size:15px; margin:10px 0 3px; color:#f0c674; text-transform:uppercase; letter-spacing:2px; }
+  aside h2:first-child{margin-top:0}
+  .big { font-size:19px; font-weight:bold; }
+  .hpbar { background:#2a1215; border:1px solid #7a2e35; height:16px; border-radius:4px; overflow:hidden; }
+  #hpfill { background:linear-gradient(90deg,#e84a5e,#f0c674); height:100%; }
+  .have{color:#7dff9a}.lack{color:#71808f}
+  #log { color:#b8c7d9; font-size:14px; min-height:84px; }
+  #log div:first-child{color:#fff}
+  .keys{color:#9fb3c8;font-size:13px}
+  footer{padding:2px 18px 10px;color:#71808f;font-size:13px;display:flex;justify-content:space-between}
+  #overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,8,13,.72);border-radius:8px}
+  #card{background:#182130;border:3px solid #f0c674;border-radius:10px;padding:20px 26px;width:560px;font-size:17px;line-height:1.55;box-shadow:0 10px 40px #000}
+  #card h2{margin:0 0 8px;color:#f0c674;font-size:24px}
+  #card .opt{margin:7px 0;padding:7px 10px;background:#101722;border:1px solid #3a4658;border-radius:6px}
+  #card .opt b{color:#ffe600}
+  #card .risk{color:#f0a674}
+</style>
+</head>
+<body>
+<header>
+  <h1>WHEN THE MOUNTAIN CALLS</h1>
+  <div class="sub">an original ASCII roguelike · nine regions · one quest · gear decides</div>
+</header>
+<main>
+  <div id="mapwrap"><pre id="map" aria-label="ASCII map of the mountain pass"></pre>
+    <div id="overlay"><div id="card"></div></div>
+  </div>
+  <aside>
+    <h2>Adventurer</h2>
+    <div class="big"><span id="hptext"></span> &nbsp;·&nbsp; Turn <span id="turn"></span></div>
+    <div class="hpbar"><div id="hpfill"></div></div>
+    <h2>Seed &amp; Region</h2>
+    <div class="big">Seed <span id="seed"></span></div>
+    <div class="big" id="region"></div>
+    <h2>Quest (one per seed)</h2>
+    <div id="quest"></div>
+    <h2>True Clue</h2>
+    <div id="clue"></div>
+    <h2>Gear — gates the danger</h2>
+    <div id="gear"></div>
+    <h2>Trail Log</h2>
+    <div id="log"></div>
+    <div class="keys">Move: arrows / WASD · wait: . · restart same seed: R · new seed: ?seed=N</div>
+  </aside>
+</main>
+<footer>
+  <span>Legend: @ you · &lt; home exit · + quest site · ! gear · w wolf · b brigand · s shade · B beast · _ chasm · : dark cave · ~ stream · % rockfall · * fresh snow</span>
+  <span>Credits: original ASCII art &amp; code, no external assets.</span>
+</footer>
+<script>
+'use strict';
+/* ===== Seeded RNG: same seed -> same pass, quest, clue and gear ===== */
+function hashSeed(s){let h=2166136261;for(const c of String(s)){h^=c.codePointAt(0);h=Math.imul(h,16777619)}return h>>>0}
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const params=new URLSearchParams(location.search);
+const SEED=params.get('seed')||'20261211';
+const rng=mulberry32(hashSeed(SEED));
+const ri=(a,b)=>a+Math.floor(rng()*(b-a+1));
+const pick=a=>a[Math.floor(rng()*a.length)];
+
+/* ===== The pass: 57x30, nine connected regions in a 3x3 of 19x10 ===== */
+const W=57,H=30,RW=19,RH=10;
+const REGION_NAMES=['Trailhead Pines','Goat Meadow','Coldwater Ford','Lantern Hollow','The Chasm Steps','Wardstone Shelf','Dark Cave Mouth','Wind Col','Summit Shrine'];
+const regionOf=(x,y)=>Math.floor(y/RH)*3+Math.floor(x/RW);           // 0..8
+const center=r=>({x:(r%3)*RW+9,y:Math.floor(r/3)*RH+5});
+let grid=[];
+function buildPass(){
+  grid=Array.from({length:H},()=>Array(W).fill(','));
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const r=rng();
+    grid[y][x]= r<.10?'T': r<.15?'^': r<.20?'#': r<.55?',':'.';
+    if(x===0||y===0||x===W-1||y===H-1)grid[y][x]='#';
+  }
+  // Region character: stream band (3), chasm band (5), dark cave (7), snowfield (8)
+  for(let y=1;y<9;y++)grid[y][2*RW+9]='~';
+  for(let x=RW+1;x<2*RW-1;x++)grid[RH+5][x]='_';                    // chasm across region 5
+  for(let y=2*RH+1;y<H-1;y++)for(let x=1;x<RW-1;x++)if(rng()<.8)grid[y][x]=':';
+  for(let y=2*RH+1;y<H-1;y++)for(let x=2*RW+1;x<W-1;x++)if(rng()<.45)grid[y][x]='*';
+  // Carve the connected trail: snake through all nine region centres.
+  const order=[0,1,2,5,4,3,6,7,8];
+  for(let i=0;i<order.length-1;i++){
+    let {x,y}=center(order[i]);const t=center(order[i+1]);
+    while(x!==t.x||y!==t.y){
+      if(grid[y][x]!=='_'&&grid[y][x]!==':')grid[y][x]='.';
+      if(x!==t.x)x+=Math.sign(t.x-x);else y+=Math.sign(t.y-y);
+    }
+  }
+  // Chasm: trail crossing stays '_' (rope gate); one wolf-guarded detour gap at the far west.
+  grid[RH+5][RW+2]='.';
+  // Dark cave: a lit detour skirts the south edge, longer but safe without a lantern.
+  for(let x=1;x<RW-1;x++)grid[H-2][x]='.';
+}
+buildPass();
+
+/* ===== One quest per seed, with a clue that is always true ===== */
+const QUESTS=[
+ {id:'relic', title:'Recover the Sun Relic', verb:'take the Sun Relic from the summit shrine, then return home (<)',
+  clue:'The relic glints at the + shrine in Region 9/9, past the Wind Col. Shades (s) nest near it; a ward charm turns them aside.'},
+ {id:'curse', title:'Break the Hollow Curse', verb:'shatter the curse altar (+) in Region 9/9, then return home (<)',
+  clue:'The curse altar stands at + in Region 9/9. Bare hands can break it, but it will take 6 HP — a ward charm breaks it safely.'},
+ {id:'beast', title:'Drive Out the Pass Beast', verb:'drive the beast (B) from its lair (+) in Region 9/9, then return home (<)',
+  clue:'The beast (B) lairs at + in Region 9/9 and hits for 5. It fears a ward charm; without one, feint and strike in turns.'}];
+const quest=QUESTS[hashSeed(SEED)%3];
+const goal=center(8); grid[goal.y][goal.x]='+';
+const home={x:2,y:5}; grid[home.y][home.x]='<';
+
+/* ===== Gear gates danger: rope/chasm, lantern/dark, ward/beast+shades ===== */
+const GEAR=[
+ {id:'rope',   name:'Rope',       region:1, gate:'cross the chasm (_) in Region 5/9'},
+ {id:'lantern',name:'Lantern',    region:3, gate:'walk the dark cave (:) in Region 7/9 unhurt'},
+ {id:'ward',   name:'Ward Charm', region:5, gate:'repel shades & the beast; break curses safely'}];
+const gearOnMap=GEAR.map(g=>{const c=center(g.region);const p={...g,x:c.x+ri(-3,3),y:c.y+ri(-2,2)};grid[p.y][p.x]='!';return p});
+
+/* ===== Enemies: ordinary encounters with a real tactical choice ===== */
+const KINDS={w:{name:'Pass Wolf',hp:7,dmg:3},b:{name:'Toll Brigand',hp:10,dmg:4},s:{name:'Hollow Shade',hp:8,dmg:4},B:{name:'Pass Beast',hp:16,dmg:5}};
+let enemies=[];
+function spawnEnemies(){
+  enemies=[];
+  const plan=[[1,'w'],[2,'b'],[4,'w'],[4,'w'],[5,'b'],[6,'s'],[7,'w'],[7,'b'],[8,'s']];
+  for(const [r,k] of plan){const c=center(r);enemies.push({k,x:c.x+ri(-5,5),y:c.y+ri(-3,3),hp:KINDS[k].hp,blind:0,bound:0})}
+  if(quest.id==='beast')enemies.push({k:'B',x:goal.x-2,y:goal.y,hp:KINDS.B.hp,blind:0,bound:0});
+}
+spawnEnemies();
+
+/* ===== Run state ===== */
+const S={x:3,y:5,hp:20,maxhp:20,turn:0,gear:new Set(),done:false,changed:false,over:null,enc:null,log:[]};
+function log(m){S.log.unshift(m);S.log=S.log.slice(0,4)}
+log('The mountain calls. Cross nine regions, finish the quest, come home alive.');
+const enemyAt=(x,y)=>enemies.find(e=>e.x===x&&e.y===y);
+const BLOCKED=new Set(['#','^','T']);
+function hurt(n,why){S.hp-=n;log(why+' (-'+n+' HP)');if(S.hp<=0){S.hp=0;endRun(false,why)}}
+function endRun(won,why){
+  S.over={won,why};S.enc=null;
+  showCard(won?'<h2>★ QUEST COMPLETE — YOU CAME HOME</h2>':'<h2>☠ DEATH ON THE PASS</h2>',
+    '<p>'+(won?'The '+quest.title.toLowerCase()+' is done, and the trailhead pines close behind you. The pass lets you go — this time.'
+             :'You fall in Region '+(regionOf(S.x,S.y)+1)+'/9 ('+REGION_NAMES[regionOf(S.x,S.y)]+'). '+why+'. The mountain keeps the quest.')+'</p>'+
+    '<p>Outcome: <b>'+(won?'WIN':'DEATH')+'</b> · Seed '+SEED+' · Quest: '+quest.title+'<br>'+
+    'Turns: '+S.turn+' · HP left: '+S.hp+'/'+S.maxhp+' · Gear carried: '+([...S.gear].join(', ')||'none')+'<br>'+
+    'Pass on the return: '+(S.changed?'changed — rockfall & fresh snow':'unchanged')+'</p>'+
+    '<div class="opt"><b>R</b> — run this seed again &nbsp;·&nbsp; change <b>?seed=N</b> for a new pass &amp; quest</div>');
+  render();
+}
+/* The return journey: finishing the quest changes the pass itself. */
+function changePass(){
+  S.changed=true;
+  let rubble=0,snow=0;
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
+    if(grid[y][x]==='.'&&rng()<.16){grid[y][x]='%';rubble++}
+    else if((grid[y][x]===','||grid[y][x]==='.')&&y<2*RH&&rng()<.20){grid[y][x]='*';snow++}
+  }
+  grid[RH+5][RW+2]='_';                                   // rockfall seals the wolf detour: rope or nothing
+  enemies.push({k:'w',x:center(4).x,y:center(4).y-2,hp:KINDS.w.hp,blind:0,bound:0});
+  enemies.push({k:'s',x:center(2).x,y:center(2).y,hp:KINDS.s.hp,blind:0,bound:0});
+  log('THE PASS HAS CHANGED: rockfall (% x'+rubble+'), fresh snow (* x'+snow+'), the detour is sealed. Get home (<).');
+}
+function completeQuest(){
+  if(S.done)return; S.done=true; grid[goal.y][goal.x]='.';
+  log('Quest done: '+quest.title+'. Now return to the home exit (<) in Region 1/9.');
+  changePass();
+}
+
+/* ===== Encounters: strike / feint / gear / retreat — each with a price ===== */
+function openEncounter(e){
+  S.enc=e;const k=KINDS[e.k];
+  const gearOpt=S.gear.has('lantern')?'Lantern flare — blind it 3 turns, slip away free'
+    :S.gear.has('ward')?'Ward charm — repel it across the region, no damage'
+    :S.gear.has('rope')?'Rope snare — bind it 4 turns, walk past'
+    :'Use gear — you carry none yet (find ! on the trail)';
+  showCard('<h2>⚔ ENCOUNTER — '+k.name+' ('+e.k+')</h2>',
+   '<p>It blocks the trail in Region '+(regionOf(e.x,e.y)+1)+'/9. Its HP '+e.hp+' · it hits for '+k.dmg+'. You: '+S.hp+' HP. Choose:</p>'+
+   '<div class="opt"><b>1 Strike</b> — deal 3–5 damage. <span class="risk">If it survives, it hits back for '+k.dmg+'.</span></div>'+
+   '<div class="opt"><b>2 Feint &amp; slip past</b> — 70% you are through untouched. <span class="risk">30% it catches you for '+k.dmg+'.</span></div>'+
+   '<div class="opt"><b>3 Gear:</b> '+gearOpt+'.</div>'+
+   '<div class="opt"><b>4 Retreat</b> — step back safely, but it advances and the trail stays blocked.</div>');
+  render();
+}
+function resolveEncounter(choice){
+  const e=S.enc;if(!e)return;const k=KINDS[e.k];S.enc=null;hideCard();S.turn++;
+  if(choice==='1'){
+    const d=ri(3,5);e.hp-=d;log('You strike the '+k.name+' for '+d+'.');
+    if(e.hp<=0){enemies=enemies.filter(x=>x!==e);log('The '+k.name+' is driven off the trail.');
+      if(e.k==='B')completeQuest();}
+    else hurt(k.dmg,'The '+k.name+' hits back');
+  }else if(choice==='2'){
+    if(rng()<.7){const dx=Math.sign(e.x-S.x),dy=Math.sign(e.y-S.y);
+      const nx=e.x+dx,ny=e.y+dy;
+      if(!BLOCKED.has(grid[ny][nx])&&grid[ny][nx]!=='_'){S.x=nx;S.y=ny}
+      log('Feint works — you slip past the '+k.name+'.');}
+    else hurt(k.dmg,'The feint fails; the '+k.name+' catches you');
+  }else if(choice==='3'){
+    if(S.gear.has('lantern')){e.blind=3;log('Lantern flare! The '+k.name+' is blind for 3 turns.');}
+    else if(S.gear.has('ward')){const c=center(regionOf(e.x,e.y));e.x=c.x-7;e.y=c.y-3;log('The ward charm repels the '+k.name+' across the region.');}
+    else if(S.gear.has('rope')){e.bound=4;log('Rope snare! The '+k.name+' is bound for 4 turns.');}
+    else{log('No gear to use — the '+k.name+' presses in.');hurt(k.dmg,'Caught without gear');}
+  }else{log('You retreat. The '+k.name+' holds the trail.');}
+  enemyTurn();render();
+}
+function enemyTurn(){
+  for(const e of enemies){
+    if(e.blind>0){e.blind--;continue} if(e.bound>0){e.bound--;continue}
+    const d=Math.abs(e.x-S.x)+Math.abs(e.y-S.y);
+    if(d===1){hurt(KINDS[e.k].dmg,'The '+KINDS[e.k].name+' mauls you');if(S.over)return}
+    else if(d<=7){
+      const dx=Math.sign(S.x-e.x),dy=Math.sign(S.y-e.y);
+      for(const [nx,ny] of [[e.x+dx,e.y],[e.x,e.y+dy]]){
+        if(nx===S.x&&ny===S.y)continue;
+        if(!BLOCKED.has(grid[ny][nx])&&grid[ny][nx]!=='_'&&!enemyAt(nx,ny)){e.x=nx;e.y=ny;break}
+      }
+    }
+  }
+}
+
+/* ===== Movement & terrain: gear gates, hazards price the shortcut ===== */
+function move(dx,dy){
+  if(S.over||S.enc)return;
+  const nx=S.x+dx,ny=S.y+dy,t=grid[ny][nx];
+  const e=enemyAt(nx,ny); if(e){openEncounter(e);return}
+  if(BLOCKED.has(t)){log('Blocked by '+(t==='T'?'pines':t==='^'?'a peak':'rock')+'.');render();return}
+  if(t==='_'&&!S.gear.has('rope')){
+    showCard('<h2>⚠ THE CHASM (_)</h2><p>No rope, no crossing here. The wolf-guarded detour gap is at the far west of Region 5/9'+(S.changed?' — but rockfall has sealed it. You needed that rope.':'')+'.</p>'+
+    '<div class="opt"><b>1 Leap it</b> — <span class="risk">50% across, 50% fall for 6 HP and stay put.</span></div>'+
+    '<div class="opt"><b>2 Turn back</b> — find the Rope (!) in Region 2/9 first.</div>');
+    S.enc={chasm:true,nx,ny};render();return;
+  }
+  S.x=nx;S.y=ny;S.turn++;
+  if(t==='~')hurt(1,'Icy stream crossing');
+  if(t===':'&&!S.gear.has('lantern'))hurt(1,'Dark cave: you stumble blind (a Lantern prevents this)');
+  if(t==='%'&&rng()<.5){S.turn++;log('Rockfall (%) shifts underfoot — a turn lost scrambling.')}
+  if(t==='*'&&S.changed&&rng()<.3)hurt(1,'Fresh snow (*) soaks through; the cold bites');
+  const g=gearOnMap.find(g=>g.x===nx&&g.y===ny&&!S.gear.has(g.id));
+  if(g){S.gear.add(g.id);grid[ny][nx]='.';log('Gear found: '+g.name+' — now you can '+g.gate+'.')}
+  if(nx===goal.x&&ny===goal.y&&!S.done)questSite();
+  if(nx===home.x&&ny===home.y&&S.done&&!S.over)endRun(true,'');
+  if(!S.over&&!S.enc)enemyTurn();
+  render();
+}
+function questSite(){
+  if(quest.id==='relic'){log('You lift the Sun Relic from the shrine.');completeQuest()}
+  else if(quest.id==='curse'){
+    if(S.gear.has('ward')){log('The ward charm shatters the curse altar safely.');completeQuest()}
+    else{S.enc={curse:true};
+      showCard('<h2>✦ THE CURSE ALTAR (+)</h2><p>No ward charm. Break it barehanded, or go back for the Ward Charm (!) in Region 6/9?</p>'+
+      '<div class="opt"><b>1 Break it barehanded</b> — <span class="risk">the curse takes 6 HP</span>, quest done.</div>'+
+      '<div class="opt"><b>2 Step away</b> — fetch the ward first; the pass stays unchanged.</div>');}
+  }
+  else log('The beast (B) guards this lair — drive it off in an encounter.');
+}
+function resolveSpecial(choice){
+  const e=S.enc;S.enc=null;hideCard();S.turn++;
+  if(e.chasm){
+    if(choice==='1'){if(rng()<.5){S.x=e.nx;S.y=e.ny;log('You leap the chasm and land rolling.')}else hurt(6,'The leap falls short')}
+    else log('You turn back from the chasm. Rope first.');
+  }else if(e.curse){
+    if(choice==='1'){hurt(6,'The curse bites as the altar breaks');if(!S.over)completeQuest()}
+    else log('You step away from the altar, ward first.');
+  }
+  if(!S.over)enemyTurn();render();
+}
+
+/* ===== Rendering: map + the panel the brief asks to read at a glance ===== */
+const CLS={'#':'rock','^':'peak','T':'pine','.':'trail',',':'meadow','~':'stream',':':'dark','_':'chasm','*':'snow','%':'rubble','+':'goal','!':'gear','<':'exit'};
+const esc=c=>c==='<'?'&lt;':c;
+function render(){
+  let out='';
+  for(let y=0;y<H;y++){for(let x=0;x<W;x++){
+    if(x===S.x&&y===S.y){out+='<span class="player">@</span>';continue}
+    const e=enemyAt(x,y);
+    if(e){out+='<span class="'+(e.k==='B'?'beast':'enemy')+'">'+e.k+'</span>';continue}
+    const c=grid[y][x];out+='<span class="'+(CLS[c]||'trail')+'">'+esc(c)+'</span>';
+  }out+='\n'}
+  document.getElementById('map').innerHTML=out;
+  document.getElementById('hptext').textContent='HP '+S.hp+'/'+S.maxhp;
+  document.getElementById('hpfill').style.width=(S.hp/S.maxhp*100)+'%';
+  document.getElementById('turn').textContent=S.turn;
+  document.getElementById('seed').textContent=SEED;
+  const r=regionOf(S.x,S.y);
+  document.getElementById('region').textContent='Region '+(r+1)+'/9 — '+REGION_NAMES[r];
+  document.getElementById('quest').innerHTML='<b>'+quest.title+'</b>: '+quest.verb+(S.done?' <span class="have">[DONE — get home]</span>':'');
+  document.getElementById('clue').textContent=quest.clue;
+  document.getElementById('gear').innerHTML=GEAR.map(g=>
+    '<div class="'+(S.gear.has(g.id)?'have':'lack')+'">'+(S.gear.has(g.id)?'✓':'○')+' '+g.name+' — '+g.gate+'</div>').join('');
+  document.getElementById('log').innerHTML=S.log.map(m=>'<div>'+m+'</div>').join('');
+}
+function showCard(title,body){const o=document.getElementById('overlay');o.style.display='flex';
+  document.getElementById('card').innerHTML=title+body}
+function hideCard(){document.getElementById('overlay').style.display='none'}
+
+/* ===== Keyboard turns ===== */
+addEventListener('keydown',ev=>{
+  const k=ev.key.toLowerCase();
+  if(k==='r'){location.search='?seed='+encodeURIComponent(SEED);return}
+  if(S.enc){if(['1','2','3','4'].includes(k)){S.enc.chasm||S.enc.curse?resolveSpecial(k):resolveEncounter(k)}return}
+  const dirs={arrowup:[0,-1],w:[0,-1],arrowdown:[0,1],s:[0,1],arrowleft:[-1,0],a:[-1,0],arrowright:[1,0],d:[1,0]};
+  if(dirs[k]){ev.preventDefault();move(...dirs[k])}
+  else if(k==='.'){if(!S.over){S.turn++;enemyTurn();render()}}
+});
+
+/* ===== Screenshot scenes (?shot=cover|encounter|return|end): real states of the real rules ===== */
+function stageShot(name){
+  if(name==='cover'){ // mid-crossing: rope+lantern carried, ward still ahead
+    S.gear.add('rope');S.gear.add('lantern');
+    for(const g of gearOnMap)if(S.gear.has(g.id))grid[g.y][g.x]='.';
+    const c=center(4);S.x=c.x-4;S.y=c.y+1;S.turn=47;S.hp=17;
+    log('Rope and Lantern carried; the Ward Charm waits in Region 6/9.');
+    log('Chasm (_) ahead in Region 5/9 — your rope makes it a road, not a wall.');
+  }else if(name==='encounter'){
+    S.gear.add('rope');S.gear.add('lantern');
+    for(const g of gearOnMap)if(S.gear.has(g.id))grid[g.y][g.x]='.';
+    const c=center(4);S.x=c.x-2;S.y=c.y;S.turn=52;S.hp=15;
+    const wolf=enemies.find(e=>e.k==='w');wolf.x=S.x+1;wolf.y=S.y;
+    log('A wolf cuts off the chasm steps. Strike, feint, gear, or retreat?');
+    openEncounter(wolf);return;
+  }else if(name==='return'){
+    S.gear.add('rope');S.gear.add('lantern');S.gear.add('ward');
+    for(const g of gearOnMap)grid[g.y][g.x]='.';
+    S.turn=118;S.hp=12;completeQuest();
+    const c=center(4);S.x=c.x+3;S.y=c.y-1;
+    log('Return leg: rockfall (%) and fresh snow (*) have redrawn the trail home.');
+  }else if(name==='end'){
+    S.gear.add('rope');S.turn=89;S.hp=3;
+    const c=center(7);S.x=c.x;S.y=c.y;
+    hurt(3,'The Wind Col brigand lands the last blow');
+    return;
+  }
+  render();
+}
+stageShot(params.get('shot')||'');
+render();
+</script>
+</body>
+</html>
